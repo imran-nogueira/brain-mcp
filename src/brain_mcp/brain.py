@@ -10,11 +10,14 @@ Aucune écriture : ce module ne fait que lire les fichiers du cerveau.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from .parser import Entity, load_entities
 
 DEFAULT_BRAIN_PATH = Path.home() / "CLAUDE-SHARED" / "brain"
+# Commentaires HTML du corps : l'historique des fiches, pas leur contenu (cf. `brain/modele.py`).
+COMMENTAIRE_HTML_RE = re.compile(r"<!--.*?-->", re.S)
 
 
 class EntityNotFoundError(Exception):
@@ -40,7 +43,7 @@ class Brain:
     def reload(self) -> None:
         """Recharge les entités depuis le disque (pas de cache persistant entre process)."""
         self.projets = load_entities(self.root / "projets")
-        self.competences = load_entities(self.root / "competences")
+        self.competences = load_entities(self.root / "competences", sans_deprecated=True)
         self.contextes = load_entities(self.root / "contextes")
 
     # ------------------------------------------------------------------
@@ -55,16 +58,20 @@ class Brain:
         ctx = self.contextes.get(str(p.get("contexte", "")))
         return str(ctx.get("monde", "?")) if ctx is not None else "?"
 
+    def prouve_par(self, slug: str) -> list[str]:
+        """Projets dont la `stack` porte la compétence, triés par slug.
+
+        Couche C2 du brain (10/12/2026) : la stack d'un projet est la seule source du lien
+        projet ↔ compétence. Calculé à chaque lecture, comme `Brain.prouve_par` de
+        `brain/modele.py` ; aucune fiche de compétence ne porte plus ce lien.
+        """
+        return sorted(p for p, e in self.projets.items() if slug in e.get_list("stack"))
+
     def skill_mondes(self, slug: str) -> list[str]:
-        """Monde(s) d'une compétence, dérivés des projets qui la prouvent (`prouve_par`)."""
-        s = self.competences.get(slug)
-        if s is None:
+        """Monde(s) d'une compétence, dérivés des projets dont la stack la porte."""
+        if slug not in self.competences:
             return []
-        mondes = {
-            self.projet_monde(p)
-            for p in s.get_list("prouve_par")
-            if p in self.projets
-        }
+        mondes = {self.projet_monde(p) for p in self.prouve_par(slug)}
         mondes.discard("?")
         return sorted(mondes)
 
@@ -109,7 +116,7 @@ class Brain:
                     str(e.get("categorie", "")),
                     " ".join(e.get_list("stack")),
                     str(e.get("angle", "")),
-                    e.corps,
+                    COMMENTAIRE_HTML_RE.sub("", e.corps),
                 ]
                 if any(needle in champ.casefold() for champ in champs):
                     resultats.append(self._brief(type_, e))
@@ -130,8 +137,7 @@ class Brain:
         elif type_ == "skill":
             base.update(
                 categorie=e.get("categorie"),
-                confidence=e.get("confidence"),
-                nb_projets=len(e.get_list("prouve_par")),
+                nb_projets=len(self.prouve_par(e.slug)),
                 monde=self.skill_mondes(e.slug),
             )
         else:  # contexte
@@ -139,26 +145,31 @@ class Brain:
         return base
 
     def get_skill(self, nom: str) -> dict:
-        """confidence, source, catégorie, prouve_par, relie_a, monde(s) dérivé(s).
+        """source, catégorie, projets qui la portent (calculés depuis les stacks), monde(s).
 
-        Pas de niveau (décision du 15/11/2026) : une compétence est prouvée par ses projets.
+        Ni niveau (15/11/2026) ni confidence (D9, 10/12/2026) : une compétence est prouvée
+        par les projets dont la stack la porte, et c'est le projet qu'on valide.
         """
         e = self._resolve(self.competences, nom)
+        projets = self.prouve_par(e.slug)
         return {
             "slug": e.slug,
             "nom": e.get("nom", e.slug),
             "categorie": e.get("categorie"),
             "source": e.get("source"),
-            "confidence": e.get("confidence"),
-            "fraicheur": e.get("fraicheur"),
-            "prouve_par": e.get_list("prouve_par"),
-            "relie_a": e.get_list("relie_a"),
+            "prouve_par": projets,
+            "nb_projets": len(projets),
             "monde": self.skill_mondes(e.slug),
         }
 
     def get_project(self, nom: str) -> dict:
-        """contexte, monde, portfolio_tier, angle, stack, statut, période, repo, preuves."""
+        """contexte, monde, portfolio_tier, angle, stack, statut, période, repo, preuves publiques.
+
+        Seules les preuves `public: oui` sont renvoyées : un client MCP peut les citer telles
+        quelles. Les autres restent dans la fiche ; leur nombre est donné à part.
+        """
         e = self._resolve(self.projets, nom)
+        preuves = [p for p in e.get_list("preuves") if isinstance(p, dict)]
         return {
             "slug": e.slug,
             "nom": e.get("nom", e.slug),
@@ -172,7 +183,8 @@ class Brain:
             "angle": e.get("angle"),
             "stack": e.get_list("stack"),
             "repo": e.get("repo"),
-            "preuves": [p for p in e.get_list("preuves") if isinstance(p, dict)],
+            "preuves": [p for p in preuves if p.get("public") == "oui"],
+            "preuves_non_publiques": sum(1 for p in preuves if p.get("public") != "oui"),
         }
 
     def list_projects(
@@ -205,15 +217,12 @@ class Brain:
     def list_skills(
         self,
         categorie: str | None = None,
-        confidence: str | None = None,
         monde: str | None = None,
     ) -> list[dict]:
-        """Liste filtrée des compétences."""
+        """Liste filtrée des compétences, chacune avec son nombre de projets (calculé)."""
         out = []
         for e in self.competences.values():
             if categorie and e.get("categorie") != categorie:
-                continue
-            if confidence and e.get("confidence") != confidence:
                 continue
             mondes = self.skill_mondes(e.slug)
             if monde and monde not in mondes:
@@ -223,8 +232,7 @@ class Brain:
                     "slug": e.slug,
                     "nom": e.get("nom", e.slug),
                     "categorie": e.get("categorie"),
-                    "confidence": e.get("confidence"),
-                    "nb_projets": len(e.get_list("prouve_par")),
+                    "nb_projets": len(self.prouve_par(e.slug)),
                     "monde": mondes,
                 }
             )
@@ -247,7 +255,7 @@ class Brain:
         return path.read_text(encoding="utf-8")
 
     def brain_overview(self) -> dict:
-        """Résumé express : compteurs par monde, projets vitrine, compétences solide+."""
+        """Résumé express : compteurs par monde, projets vitrine, compétences les mieux prouvées."""
         n_projets_par_monde: dict[str, int] = {}
         for e in self.projets.values():
             m = self.projet_monde(e.slug)
@@ -270,11 +278,12 @@ class Brain:
             for e in self.projets.values()
             if e.get("portfolio_tier") == "vitrine"
         )
-        # Sans niveau, on met en avant les compétences validées les mieux prouvées
-        # (nombre de projets dans prouve_par), 10 au plus.
-        validees = [e for e in self.competences.values() if e.get("confidence") == "validé"]
-        validees.sort(key=lambda e: (-len(e.get_list("prouve_par")), e.get("nom", e.slug)))
-        skills_prouvees = [e.get("nom", e.slug) for e in validees[:10]]
+        # Ni niveau ni confidence : on met en avant les compétences portées par le plus de
+        # projets (calculé depuis les stacks), 10 au plus, sans celles qu'aucun projet ne porte.
+        nb = {slug: len(self.prouve_par(slug)) for slug in self.competences}
+        prouvees = [e for e in self.competences.values() if nb[e.slug] > 0]
+        prouvees.sort(key=lambda e: (-nb[e.slug], str(e.get("nom", e.slug)).casefold()))
+        skills_prouvees = [e.get("nom", e.slug) for e in prouvees[:10]]
 
         return {
             "total_projets": len(self.projets),

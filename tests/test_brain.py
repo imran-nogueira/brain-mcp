@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from brain_mcp.brain import Brain, EntityNotFoundError
+from brain_mcp.parser import parse_frontmatter
 
 
 # ---------------------------------------------------------------------------
@@ -41,6 +42,11 @@ def test_search_brain_aucun_resultat(tmp_brain: Brain):
     assert tmp_brain.search_brain("xyz-ne-matche-rien-du-tout") == []
 
 
+def test_search_brain_ignore_les_commentaires_html(tmp_brain: Brain):
+    # Le terme n'existe que dans un `<!-- -->` du corps d'Alpha : c'est de l'historique.
+    assert tmp_brain.search_brain("ancien-terme-archive") == []
+
+
 # ---------------------------------------------------------------------------
 # get_project
 # ---------------------------------------------------------------------------
@@ -49,8 +55,19 @@ def test_search_brain_aucun_resultat(tmp_brain: Brain):
 def test_get_project_par_slug(tmp_brain: Brain):
     p = tmp_brain.get_project("proj-a")
     assert p["nom"] == "Projet Alpha"
-    assert p["stack"] == ["python", "nlp"]
+    assert p["stack"] == ["python", "nlp", "skill-x"]  # sans le `# commentaire`
     assert p["portfolio_tier"] == "vitrine"
+
+
+def test_get_project_ne_renvoie_que_les_preuves_publiques(tmp_brain: Brain):
+    p = tmp_brain.get_project("proj-a")
+    assert [x["id"] for x in p["preuves"]] == ["tests"]
+    assert p["preuves_non_publiques"] == 1
+    assert tmp_brain.get_project("proj-b")["preuves"] == []
+
+
+def test_get_project_garde_le_diese_entre_guillemets(tmp_brain: Brain):
+    assert tmp_brain.get_project("proj-a")["angle"].endswith("# pas un commentaire")
 
 
 def test_get_project_par_nom_affiche(tmp_brain: Brain):
@@ -79,7 +96,7 @@ def test_get_project_introuvable_leve_avec_candidats(tmp_brain: Brain):
 def test_brain_overview_compteurs(tmp_brain: Brain):
     ov = tmp_brain.brain_overview()
     assert ov["total_projets"] == 2
-    assert ov["total_competences"] == 2
+    assert ov["total_competences"] == 2  # skill-retiree (deprecated) n'est pas chargée
     assert ov["total_contextes"] == 2
     assert ov["projets_par_monde"] == {"epitech": 1, "perso": 1}
 
@@ -91,7 +108,7 @@ def test_brain_overview_projets_vitrine(tmp_brain: Brain):
 
 def test_brain_overview_competences_les_plus_prouvees(tmp_brain: Brain):
     ov = tmp_brain.brain_overview()
-    # skill-x est validé -> incluse ; skill-y est à-confirmer -> exclue (pas de niveau depuis le 15/11)
+    # skill-x est portée par 2 stacks -> incluse ; skill-y par aucune -> exclue
     assert ov["competences_les_plus_prouvees"] == ["skill-x"]
     assert "competences_solide_plus" not in ov
 
@@ -100,8 +117,33 @@ def test_skill_sans_niveau(tmp_brain: Brain):
     s = tmp_brain.get_skill("skill-x")
     assert s["source"] == "validé-imran" and s["prouve_par"] == ["proj-a", "proj-b"]
     assert not any(k.startswith("niveau") for k in s)
+    # Couche C2 : plus de confidence, fraîcheur ni liens recopiés dans la fiche.
+    assert not {"confidence", "fraicheur", "relie_a"} & set(s)
     rows = tmp_brain.list_skills()
     assert {r["slug"]: r["nb_projets"] for r in rows} == {"skill-x": 2, "skill-y": 0}
+    assert all("confidence" not in r for r in rows)
+
+
+def test_nb_projets_vient_des_stacks(tmp_brain: Brain):
+    """Le lien projet ↔ compétence ne vit que dans la stack du projet (C2) : ajouter la
+    compétence à une stack change nb_projets sans toucher à la fiche de compétence."""
+    assert tmp_brain.get_skill("skill-y")["nb_projets"] == 0
+    chemin = tmp_brain.root / "projets" / "proj-b.md"
+    texte = chemin.read_text(encoding="utf-8")
+    chemin.write_text(texte.replace("stack: [nextjs, supabase, skill-x]",
+                                    "stack: [nextjs, supabase, skill-x, skill-y]"), encoding="utf-8")
+    tmp_brain.reload()
+    s = tmp_brain.get_skill("skill-y")
+    assert s["prouve_par"] == ["proj-b"] and s["nb_projets"] == 1
+    assert s["monde"] == ["perso"]
+    assert {r["slug"]: r["nb_projets"] for r in tmp_brain.list_skills()} == {"skill-x": 2, "skill-y": 1}
+    assert tmp_brain.search_brain("skill-y", kind="skill")[0]["nb_projets"] == 1
+
+
+def test_competence_deprecated_ignoree(tmp_brain: Brain):
+    assert "skill-retiree" not in tmp_brain.competences
+    with pytest.raises(EntityNotFoundError):
+        tmp_brain.get_skill("skill-retiree")
 
 
 # ---------------------------------------------------------------------------
@@ -125,8 +167,8 @@ def test_list_projects_filtre_par_monde(tmp_brain: Brain):
     assert [p["slug"] for p in out] == ["proj-b"]
 
 
-def test_list_skills_filtre_par_confidence(tmp_brain: Brain):
-    out = tmp_brain.list_skills(confidence="à-confirmer")
+def test_list_skills_filtre_par_categorie(tmp_brain: Brain):
+    out = tmp_brain.list_skills(categorie="devops")
     assert [s["slug"] for s in out] == ["skill-y"]
 
 
@@ -166,7 +208,7 @@ categorie: ia-data
 role: solo
 statut: livré
 periode: 2026
-stack: [python]
+stack: [python, skill-z, skill-w]
 repo: ~/EPITECH/alpha
 source: auto-déclaré
 confidence: validé
@@ -186,7 +228,7 @@ categorie: portfolio
 role: solo
 statut: en-cours
 periode: 2026
-stack: [nextjs]
+stack: [nextjs, skill-w]
 repo: ~/perso/beta
 source: auto-déclaré
 confidence: validé
@@ -206,7 +248,7 @@ categorie: outillage
 role: solo
 statut: vivant
 periode: 2026
-stack: [python, postgresql]
+stack: [python, postgresql, skill-z, skill-w]
 repo: ~/BUSINESS/gamma
 source: machine-scan
 confidence: à-confirmer
@@ -223,13 +265,9 @@ type: skill
 nom: skill-z
 categorie: data-ml
 source: machine-scan
-confidence: à-confirmer
-fraicheur: récent
-prouve_par: [proj-a, proj-c]
-relie_a: []
 ---
 
-Skill Z, prouvée par Alpha (epitech) et Gamma (business).
+Skill Z, portée par la stack d'Alpha (epitech) et de Gamma (business).
 """
 
 SKILL_W_TROIS_MONDES = """\
@@ -238,13 +276,9 @@ type: skill
 nom: skill-w
 categorie: qualite
 source: validé-imran
-confidence: validé
-fraicheur: récent
-prouve_par: [proj-a, proj-b, proj-c]
-relie_a: []
 ---
 
-Skill W, prouvée par les 3 projets (epitech + perso + business).
+Skill W, portée par la stack des 3 projets (epitech + perso + business).
 """
 
 CTX_ECOLE_3M = """\
@@ -377,9 +411,34 @@ def test_brain_overview_competences_par_monde_pas_de_mislabeling(tmp_brain_3_mon
 def test_skills_non_dupliquees_entre_mondes(tmp_brain_3_mondes: Brain):
     """Une skill prouvée par plusieurs mondes reste UNE seule entité — aucune
     duplication `skill-business`/`skill-epitech`, aucune logique business-
-    specific dans le stockage : `prouve_par` porte tous les projets, `monde`
-    n'est qu'une dérivation en lecture."""
+    specific dans le stockage : les stacks portent le lien, `prouve_par` et
+    `monde` ne sont que des dérivations en lecture."""
     assert tmp_brain_3_mondes.competences.keys() == {"skill-z", "skill-w"}
     assert len(tmp_brain_3_mondes.competences) == 2
     s = tmp_brain_3_mondes.get_skill("skill-z")
     assert s["prouve_par"] == ["proj-a", "proj-c"]
+
+
+# ---------------------------------------------------------------------------
+# Parseur, sans le cerveau réel (test_parser.py se saute s'il est absent)
+# ---------------------------------------------------------------------------
+
+
+def test_commentaires_de_fin_de_ligne_hors_guillemets():
+    """Même règle que `lire_front` de `brain/modele.py` : le `#` hors guillemets ouvre un
+    commentaire, celui entre guillemets fait partie de la valeur."""
+    texte = (
+        "---\n"
+        "stack: [python, git]  # liste\n"
+        "statut: livré # brut\n"
+        "angle: \"Un # dans la valeur\"  # et un commentaire\n"
+        "repo: # vide, juste un commentaire\n"
+        "# ligne entière commentée: pas une clé\n"
+        "---\n"
+    )
+    fm, _ = parse_frontmatter(texte)
+    assert fm["stack"] == ["python", "git"]
+    assert fm["statut"] == "livré"
+    assert fm["angle"] == "Un # dans la valeur"
+    assert fm["repo"] == ""
+    assert not any(k.startswith("#") for k in fm)
