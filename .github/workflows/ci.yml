@@ -1,0 +1,39 @@
+# CI : l'arbitre de chaque PR. Rien ne se merge sur rouge.
+# Issu du gabarit ~/CLAUDE-SHARED/claude-code/github/ci/python.yml (skill github-flow).
+# Projet pip (pyproject.toml, pas de uv.lock) : setup-python puis pip install -e ".[dev]".
+# Pas d'étape de lint ni de format : le projet n'a pas encore Ruff.
+# tests/test_parser.py se saute ici (cerveau réel absent du runner) : c'est voulu.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Build, lint, tests # nom exigé par la protection de branche (skill, étape 0)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install
+        run: pip install -e ".[dev]"
+
+      - name: Tests
+        run: python -m pytest -q -p no:cacheprovider
