@@ -97,9 +97,6 @@ class ListSkillsInput(BaseModel):
     categorie: Optional[str] = Field(
         default=None, description="Filtre par catégorie, ex. 'ia-llm', 'langage', 'devops'."
     )
-    confidence: Optional[Literal["inféré", "à-confirmer", "validé"]] = Field(
-        default=None, description="Filtre par niveau de confiance de la donnée."
-    )
     monde: Optional[Literal["epitech", "perso", "business"]] = Field(
         default=None, description="Filtre par monde où la compétence est prouvée."
     )
@@ -134,7 +131,8 @@ def search_brain(params: SearchBrainInput) -> list[dict]:
     """Cherche un mot-clé dans le cerveau d'Imran (projets, compétences, contextes).
 
     Cherche `query` (insensible à la casse) dans le nom, la catégorie, le stack,
-    l'angle et le corps markdown de chaque entité. Ne modifie rien (lecture seule).
+    l'angle et le corps markdown de chaque entité, hors commentaires HTML `<!-- -->`
+    (l'historique des fiches). Ne modifie rien (lecture seule).
 
     Args:
         params (SearchBrainInput): query (str) + kind optionnel ("skill"|"projet"|"contexte").
@@ -142,7 +140,7 @@ def search_brain(params: SearchBrainInput) -> list[dict]:
     Returns:
         list[dict]: une entrée par entité trouvée, avec des champs clés qui
         varient selon le type (projet : categorie/statut/portfolio_tier/angle/monde ;
-        skill : categorie/confidence/nb_projets/monde ;
+        skill : categorie/nb_projets/monde ;
         contexte : monde/forme/statut). Liste vide si rien ne correspond.
 
     Examples:
@@ -163,8 +161,10 @@ def get_skill(params: GetSkillInput) -> dict:
         params (GetSkillInput): nom (str) — nom ou slug de la compétence.
 
     Returns:
-        dict: {slug, nom, categorie, source, confidence, fraicheur, prouve_par (list[str]), relie_a (list[str]),
-        monde (list[str], dérivé des projets qui prouvent la compétence)}.
+        dict: {slug, nom, categorie, source, prouve_par (list[str] : slugs des projets
+        dont la stack porte la compétence, calculés à chaque appel), nb_projets (int),
+        monde (list[str], dérivé de ces projets)}. Une compétence n'a ni niveau ni
+        confidence : c'est le projet qu'on valide, stack comprise.
         {"error": "..."} si la compétence n'est pas trouvée (avec des
         candidats proches quand c'est possible).
 
@@ -191,7 +191,9 @@ def get_project(params: GetProjectInput) -> dict:
     Returns:
         dict: {slug, nom, contexte, monde, categorie, role, statut, periode,
         portfolio_tier, angle, stack (list[str]), repo, preuves (list[dict] :
-        id, fait, valeur, source, mesure_le, public — chiffres mesurés et datés)}.
+        id, fait, valeur, source, mesure_le, public — chiffres mesurés et datés,
+        seulement ceux marqués `public: oui`, donc citables), preuves_non_publiques
+        (int : nombre de preuves de la fiche qui ne sont pas renvoyées)}.
         {"error": "..."} si le projet n'est pas trouvé (avec des candidats
         proches quand c'est possible).
 
@@ -233,23 +235,24 @@ def list_projects(params: ListProjectsInput) -> list[dict]:
     annotations={"title": "Lister les compétences", **_RO},
 )
 def list_skills(params: ListSkillsInput) -> list[dict]:
-    """Liste les compétences, filtrable par catégorie, confiance, monde.
+    """Liste les compétences, filtrable par catégorie et monde.
 
-    Une compétence n'a pas de niveau : elle est prouvée par ses projets (nb_projets).
+    Une compétence n'a ni niveau ni confidence : elle est prouvée par les projets
+    dont la stack la porte (nb_projets, calculé à chaque appel).
 
     Args:
-        params (ListSkillsInput): categorie, confidence, monde — tous
-            optionnels et combinables (ET logique).
+        params (ListSkillsInput): categorie, monde — tous optionnels et
+            combinables (ET logique).
 
     Returns:
-        list[dict]: [{slug, nom, categorie, confidence, nb_projets (int),
+        list[dict]: [{slug, nom, categorie, nb_projets (int),
         monde (list[str])}, ...], trié par catégorie puis nom.
 
     Examples:
         - "Mes compétences IA/LLM ?" -> categorie="ia-llm"
-        - "Compétences encore à confirmer ?" -> confidence="à-confirmer"
+        - "Ce que j'ai pratiqué en business ?" -> monde="business"
     """
-    return _fresh().list_skills(params.categorie, params.confidence, params.monde)
+    return _fresh().list_skills(params.categorie, params.monde)
 
 
 @mcp.tool(
@@ -287,8 +290,8 @@ def brain_overview() -> dict:
         dict: {total_projets, total_competences, total_contextes,
         projets_par_monde (dict monde -> compte), competences_par_monde
         (dict monde -> compte), projets_vitrine (list[str] noms),
-        competences_les_plus_prouvees (list[str] noms, 10 au plus :
-        confidence validé, triées par nombre de projets qui les prouvent)}.
+        competences_les_plus_prouvees (list[str] noms, 10 au plus : triées
+        par nombre de projets dont la stack les porte, puis par nom)}.
 
     Examples:
         - "Fais-moi un résumé de mon profil tech" -> aucun paramètre

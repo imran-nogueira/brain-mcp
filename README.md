@@ -12,10 +12,10 @@ I keep a structured record of my projects and skills as plain Markdown files wit
 | Tool | What it returns |
 |---|---|
 | `search_brain(query, kind?)` | Keyword search across projects, skills and contexts (name, category, stack, pitch, body). |
-| `get_project(name)` | A project: context, world, portfolio tier, pitch, stack, status, period, repository, and its measured evidence (value, source command, date). |
-| `get_skill(name)` | A skill: confidence, source, category, the projects that prove it, related skills, derived world(s). Skills carry no level: the proving projects are the evidence. |
+| `get_project(name)` | A project: context, world, portfolio tier, pitch, stack, status, period, repository, and its public measured evidence (value, source command, date); non-public evidence is only counted. |
+| `get_skill(name)` | A skill: source, category, the projects whose stack lists it, derived world(s). Skills carry no level and no confidence: the projects are the evidence, and a project is what gets validated. |
 | `list_projects(world?, tier?, context?)` | Filtered list of projects. |
-| `list_skills(category?, confidence?, world?)` | Filtered list of skills, each with its number of proving projects. |
+| `list_skills(category?, world?)` | Filtered list of skills, each with its number of projects. |
 | `get_view(name)` | Raw Markdown of the generated context view (`contexte`): who I am, in 30 lines. |
 | `brain_overview()` | Quick summary: counts per world, showcase projects, best-proven skills. |
 
@@ -31,7 +31,7 @@ brain/
 └── vues/          # generated views
 ```
 
-Each file starts with YAML frontmatter (`type`, `nom`, `statut`, `stack`, `portfolio_tier`, `confidence`…) followed by a Markdown body. A project's *world* is derived from its context; a skill's worlds are derived from the projects that prove it.
+Each file starts with YAML frontmatter (`type`, `nom`, `statut`, `stack`, `portfolio_tier`…) followed by a Markdown body. A project's `stack` is the single source of the project ↔ skill link: a skill file never lists its projects, the server computes them on every call. A project's *world* is derived from its context; a skill's worlds are derived from the projects whose stack lists it. Skills marked `deprecated: true` are ignored, and HTML comments in a body (the file's history) are not searched.
 
 ## Install
 
