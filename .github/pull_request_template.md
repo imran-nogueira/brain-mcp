@@ -16,7 +16,7 @@ Closes #
 .venv/bin/python -m pytest -q -p no:cacheprovider
 ```
 
-<!-- tests/test_parser.py se saute si ~/CLAUDE-SHARED/brain est absent (CI comprise) : c'est voulu. -->
+<!-- tests/test_parser.py se saute si ~/CLAUDE-SHARED/brain/projets/agentos-v2.md est absent (CI comprise) : c'est voulu. -->
 
 ## Checklist
 
