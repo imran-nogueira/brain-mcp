@@ -1,5 +1,9 @@
 <picture><source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.png"><img alt="brain-mcp — A read-only MCP server giving Claude direct access to a personal Markdown knowledge base." src="assets/banner-light.png"></picture>
 
+> [!IMPORTANT]
+> **Archived (December 2026) — this project is frozen and no longer maintained.**
+> In three months no client called it: agents that read files do better with the knowledge base itself, and web AI apps cannot reach a local MCP server. The brain is now read directly as files: a reading contract (`brain/README.md`), a generated index (`brain/vues/index.md`), and a one-file export for web AI apps (`brain/pack.py`). If a local MCP client ever needs it, a standard read-only `filesystem` MCP server pointed at the brain folder does the job with zero code to maintain. The code below still works as documented.
+
 I keep a structured record of my projects and skills as plain Markdown files with YAML frontmatter. `brain-mcp` lets Claude (Claude Code, Claude Desktop, or any MCP client) query that record directly: search it, read a project or a skill, list and filter, get a summary.
 
 - **FastMCP (Python)**, **stdio** transport, runs **locally**.
